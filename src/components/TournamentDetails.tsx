@@ -66,10 +66,20 @@ export function TournamentDetails({
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [registering, setRegistering] = useState(false);
   const [generatingBracket, setGeneratingBracket] = useState(false);
+  const [editStartDateTime, setEditStartDateTime] = useState("");
+  const [editRegistrationDeadline, setEditRegistrationDeadline] = useState("");
 
   useEffect(() => {
     fetchTournament();
   }, [tournamentId]);
+
+  useEffect(() => {
+    if (!showEditDialog || !tournament) return;
+    setEditStartDateTime(toDateTimeLocalValue(tournament.startDateTime));
+    setEditRegistrationDeadline(
+      toDateTimeLocalValue(tournament.registrationDeadline),
+    );
+  }, [showEditDialog, tournament]);
 
   async function fetchTournament() {
     setLoading(true);
@@ -145,10 +155,33 @@ export function TournamentDetails({
     setRegistering(true);
     const formData = new FormData(e.currentTarget);
 
+    const startDateTime = (formData.get("startDateTime") as string) || "";
+    const registrationDeadline =
+      (formData.get("registrationDeadline") as string) || "";
+
+    if (startDateTime && registrationDeadline) {
+      const startMs = Date.parse(startDateTime);
+      const deadlineMs = Date.parse(registrationDeadline);
+      if (!Number.isFinite(startMs) || !Number.isFinite(deadlineMs)) {
+        toast.error("Please provide valid dates");
+        setRegistering(false);
+        return;
+      }
+      if (deadlineMs > startMs) {
+        toast.error(
+          "Registration deadline must be on or before the tournament date",
+        );
+        setRegistering(false);
+        return;
+      }
+    }
+
     const updates = {
       name: formData.get("name") as string,
       location: formData.get("location") as string,
       maxParticipants: parseInt(formData.get("maxParticipants") as string),
+      startDateTime,
+      registrationDeadline,
     };
 
     try {
@@ -224,9 +257,21 @@ export function TournamentDetails({
     });
   }
 
+  function toDateTimeLocalValue(dateString: string) {
+    const date = new Date(dateString);
+    if (Number.isNaN(date.getTime())) return "";
+    const localMs = date.getTime() - date.getTimezoneOffset() * 60000;
+    return new Date(localMs).toISOString().slice(0, 16);
+  }
+
   function isRegistrationOpen() {
     if (!tournament) return false;
     return new Date(tournament.registrationDeadline) > new Date();
+  }
+
+  function isFullyBooked() {
+    if (!tournament) return false;
+    return tournament.currentParticipants >= tournament.maxParticipants;
   }
 
   function isUserRegistered() {
@@ -298,7 +343,11 @@ export function TournamentDetails({
                 <Badge variant="secondary" className="text-sm">
                   {tournament.discipline}
                 </Badge>
-                {isRegistrationOpen() ? (
+                {isFullyBooked() ? (
+                  <Badge className="bg-yellow-200 text-yellow-900 border-yellow-300">
+                    All slots taken
+                  </Badge>
+                ) : isRegistrationOpen() ? (
                   <Badge className="bg-green-100 text-green-800">
                     Registration Open
                   </Badge>
@@ -430,11 +479,23 @@ export function TournamentDetails({
               </Badge>
             )}
 
-            {!user && isRegistrationOpen() && (
+            {user && !isUserRegistered() && isFullyBooked() && (
+              <Badge className="bg-yellow-200 text-yellow-900 border-yellow-300 px-4 py-2 text-base">
+                All slots taken
+              </Badge>
+            )}
+
+            {!user && isRegistrationOpen() && !isFullyBooked() && (
               <Button onClick={() => setShowRegisterDialog(true)} size="lg">
                 <Trophy className="w-5 h-5 mr-2" />
                 Register for Tournament
               </Button>
+            )}
+
+            {!user && isFullyBooked() && (
+              <Badge className="bg-yellow-200 text-yellow-900 border-yellow-300 px-4 py-2 text-base">
+                All slots taken
+              </Badge>
             )}
 
             {isOrganizer() && canGenerateBracket() && (
@@ -588,6 +649,52 @@ export function TournamentDetails({
                 defaultValue={tournament.name}
                 required
               />
+            </div>
+
+            <div>
+              <Label htmlFor="startDateTime">Tournament Date & Time</Label>
+              <Input
+                id="startDateTime"
+                name="startDateTime"
+                type="datetime-local"
+                value={editStartDateTime}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setEditStartDateTime(nextStart);
+                  // Keep deadline within the allowed range.
+                  if (
+                    editRegistrationDeadline &&
+                    Date.parse(editRegistrationDeadline) > Date.parse(nextStart)
+                  ) {
+                    setEditRegistrationDeadline(nextStart);
+                  }
+                }}
+                required
+              />
+            </div>
+
+            <div>
+              <Label htmlFor="registrationDeadline">
+                Registration Deadline
+              </Label>
+              <Input
+                id="registrationDeadline"
+                name="registrationDeadline"
+                type="datetime-local"
+                value={editRegistrationDeadline}
+                onChange={(e) => setEditRegistrationDeadline(e.target.value)}
+                max={editStartDateTime || undefined}
+                required
+              />
+              {editStartDateTime &&
+                editRegistrationDeadline &&
+                Date.parse(editRegistrationDeadline) >
+                  Date.parse(editStartDateTime) && (
+                  <p className="text-xs text-red-600 mt-1">
+                    Registration deadline must be on or before the tournament
+                    date.
+                  </p>
+                )}
             </div>
 
             <div>
