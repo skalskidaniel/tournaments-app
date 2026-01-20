@@ -28,6 +28,7 @@ type TournamentListProps = {
 export function TournamentList({ onViewTournament }: TournamentListProps) {
   const [tournaments, setTournaments] = useState<Tournament[]>([]);
   const [loading, setLoading] = useState(true);
+  const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -68,7 +69,7 @@ export function TournamentList({ onViewTournament }: TournamentListProps) {
   function handleSearch(e: FormEvent) {
     e.preventDefault();
     setCurrentPage(1);
-    fetchTournaments();
+    setSearch(searchInput);
   }
 
   function formatDate(dateString: string) {
@@ -108,8 +109,8 @@ export function TournamentList({ onViewTournament }: TournamentListProps) {
             <Input
               type="text"
               placeholder="Search tournaments by name, discipline, or location..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               className="pl-10"
             />
           </div>

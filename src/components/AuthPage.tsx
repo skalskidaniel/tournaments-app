@@ -41,24 +41,6 @@ export function AuthPage({ onSuccess }: AuthPageProps) {
 
       if (data.session?.access_token) {
         toast.success("Login successful!");
-
-        // Debug: ensure the issued session is valid against GoTrue.
-        // If this succeeds but Edge Functions returns "Invalid JWT", it's likely the function is configured to verify JWTs in a way that doesn't match the project's signing setup.
-        try {
-          const { data: userData, error: userError } =
-            await supabase.auth.getUser();
-          if (userError) {
-            console.warn(
-              "supabase.auth.getUser() failed after login:",
-              userError,
-            );
-          } else {
-            console.log("supabase.auth.getUser() ok:", userData.user?.id);
-          }
-        } catch (e) {
-          console.warn("supabase.auth.getUser() threw after login:", e);
-        }
-
         onSuccess(data.session.access_token);
       }
     } catch (error: any) {

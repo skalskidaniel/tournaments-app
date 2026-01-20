@@ -138,12 +138,6 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
       return c.json({ error: "All fields are required" }, 400);
     }
 
-    // Check if user already exists
-    const existingUser = await kv.get(`userByEmail:${email.toLowerCase()}`);
-    if (existingUser) {
-      return c.json({ error: "User with this email already exists" }, 400);
-    }
-
     const emailLower = email.toLowerCase();
 
     // Create user in Supabase Auth.
@@ -182,8 +176,10 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
       createdAt: new Date().toISOString(),
     };
 
-    await kv.set(`users:${userId}`, userData);
-    await kv.set(`userByEmail:${emailLower}`, userId);
+    await kv.mset(
+      [`users:${userId}`, `userByEmail:${emailLower}`],
+      [userData, userId],
+    );
 
     console.log(`User registered successfully: ${emailLower}`);
 
@@ -254,11 +250,6 @@ app.post("/make-server-9e43db24/auth/reset-password", async (c) => {
 app.get("/make-server-9e43db24/auth/me", async (c) => {
   try {
     const authHeader = c.req.header("Authorization");
-    const userId = await verifyAuth(authHeader);
-    if (!userId) {
-      return c.json({ error: "Unauthorized" }, 401);
-    }
-
     const token = extractBearerToken(authHeader);
     if (!token) {
       return c.json({ error: "Unauthorized" }, 401);
@@ -273,6 +264,8 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
       console.log("/auth/me: Failed to read user from JWT:", userError);
       return c.json({ error: "Unauthorized" }, 401);
     }
+
+    const userId = user.id;
 
     const confirmed = Boolean(user.email_confirmed_at);
 
@@ -298,12 +291,13 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
         source: "autoprovisioned",
       };
 
-      await kv.set(`users:${userId}`, newUserData);
       if (email) {
-        const existing = await kv.get(`userByEmail:${email}`);
-        if (!existing) {
-          await kv.set(`userByEmail:${email}`, userId);
-        }
+        await kv.mset(
+          [`users:${userId}`, `userByEmail:${email}`],
+          [newUserData, userId],
+        );
+      } else {
+        await kv.set(`users:${userId}`, newUserData);
       }
 
       return c.json(newUserData);
@@ -351,9 +345,12 @@ app.get("/make-server-9e43db24/tournaments", async (c) => {
     const tournamentIds = (await kv.get("tournamentList")) || [];
 
     // Get all tournaments
-    const tournaments = await Promise.all(
-      tournamentIds.map((id: string) => kv.get(`tournaments:${id}`)),
+    const tournamentKeys = tournamentIds.map(
+      (id: string) => `tournaments:${id}`,
     );
+    const tournaments = tournamentKeys.length
+      ? await kv.mget(tournamentKeys)
+      : [];
 
     // Filter out null values and apply search
     let filteredTournaments = tournaments.filter((t) => t !== null);

@@ -48,8 +48,45 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Best-effort warm-up for the Edge Function runtime (reduces cold-start latency
+    // for the first auth/tournament request). Fire-and-forget.
+    void fetch(
+      `https://${projectId}.supabase.co/functions/v1/make-server-9e43db24/health`,
+      {
+        headers: {
+          Authorization: `Bearer ${publicAnonKey}`,
+        },
+      },
+    ).catch(() => {
+      // ignore
+    });
+
     checkSession();
   }, []);
+
+  function hydrateUserFromMetadata(
+    userId: string | undefined,
+    metadata: any,
+    emailFallback?: string,
+  ) {
+    if (!userId) return;
+    if (!metadata && !emailFallback) return;
+    const firstName =
+      metadata?.firstName || metadata?.first_name || metadata?.given_name || "";
+    const lastName =
+      metadata?.lastName || metadata?.last_name || metadata?.family_name || "";
+    const email = String(metadata?.email || emailFallback || "");
+
+    // Only set if we have at least something useful.
+    if (!email && !firstName && !lastName) return;
+
+    setUser((prev) => ({
+      id: prev?.id || userId,
+      firstName: prev?.firstName || firstName,
+      lastName: prev?.lastName || lastName,
+      email: prev?.email || email,
+    }));
+  }
 
   async function checkSession() {
     try {
@@ -81,11 +118,16 @@ export default function App() {
             console.error("Error exchanging auth code:", error);
           } else if (data.session?.access_token) {
             setAccessToken(data.session.access_token);
+            hydrateUserFromMetadata(
+              data.session.user?.id,
+              data.session.user?.user_metadata,
+              data.session.user?.email,
+            );
             if (type === "recovery") {
               setView("reset");
               return;
             }
-            await fetchUserData(data.session.access_token);
+            void fetchUserData(data.session.access_token);
             return;
           }
         }
@@ -106,11 +148,16 @@ export default function App() {
             console.error("Error setting session from URL:", error);
           } else if (data.session?.access_token) {
             setAccessToken(data.session.access_token);
+            hydrateUserFromMetadata(
+              data.session.user?.id,
+              data.session.user?.user_metadata,
+              data.session.user?.email,
+            );
             if (type === "recovery") {
               setView("reset");
               return;
             }
-            await fetchUserData(data.session.access_token);
+            void fetchUserData(data.session.access_token);
             return;
           }
         }
@@ -130,7 +177,12 @@ export default function App() {
 
       if (session?.access_token) {
         setAccessToken(session.access_token);
-        await fetchUserData(session.access_token);
+        hydrateUserFromMetadata(
+          session.user?.id,
+          session.user?.user_metadata,
+          session.user?.email,
+        );
+        void fetchUserData(session.access_token);
       }
     } catch (error) {
       console.error("Error checking session:", error);
@@ -306,8 +358,8 @@ export default function App() {
           <AuthPage
             onSuccess={async (token) => {
               setAccessToken(token);
-              await fetchUserData(token);
               setView("list");
+              void fetchUserData(token);
             }}
           />
         )}
@@ -316,8 +368,8 @@ export default function App() {
           <ResetPasswordPage
             onSuccess={async (token) => {
               setAccessToken(token);
-              await fetchUserData(token);
               setView("list");
+              void fetchUserData(token);
             }}
             onCancel={() => setView("auth")}
           />
