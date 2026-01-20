@@ -433,7 +433,8 @@ export function TournamentDetails({
             </div>
 
             <TournamentLocationMap
-              className="h-64"
+              className="w-full"
+              ratio={21 / 9}
               location={tournament.location}
               lat={tournament.locationLat}
               lng={tournament.locationLng}

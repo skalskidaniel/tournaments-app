@@ -16,6 +16,24 @@ function getGlobalState(): GoogleMapsGlobalState {
   return anyGlobal[GLOBAL_KEY] as GoogleMapsGlobalState;
 }
 
+function ensureAuthFailureHookInstalled() {
+  const anyGlobal = globalThis as any;
+  if (anyGlobal.__tournamentsApp_gmAuthHookInstalled) return;
+  anyGlobal.__tournamentsApp_gmAuthHookInstalled = true;
+
+  // Called by the Google Maps JS API on authentication failures.
+  // We translate it into a DOM event so React components can fall back.
+  anyGlobal.gm_authFailure = () => {
+    try {
+      window.dispatchEvent(
+        new CustomEvent("tournamentsApp:googleMapsAuthFailure"),
+      );
+    } catch {
+      // ignore
+    }
+  };
+}
+
 export async function loadGoogleMaps() {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 
@@ -29,6 +47,8 @@ export async function loadGoogleMaps() {
 
   if (!state.promise) {
     state.promise = (async () => {
+      ensureAuthFailureHookInstalled();
+
       if (!state.optionsSet) {
         setOptions({
           key: apiKey,

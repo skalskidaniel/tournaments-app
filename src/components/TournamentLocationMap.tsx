@@ -6,6 +6,7 @@ type TournamentLocationMapProps = {
   lat?: number | null;
   lng?: number | null;
   className?: string;
+  ratio?: number;
 };
 
 type LoadState =
@@ -13,8 +14,15 @@ type LoadState =
   | { status: "ready" }
   | { status: "error"; message: string };
 
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value);
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const parsed = Number(trimmed);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
 }
 
 export function TournamentLocationMap({
@@ -22,6 +30,7 @@ export function TournamentLocationMap({
   lat,
   lng,
   className,
+  ratio = 4 / 3,
 }: TournamentLocationMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
@@ -31,10 +40,10 @@ export function TournamentLocationMap({
   const [renderMode, setRenderMode] = useState<"js" | "embed">("js");
 
   const explicitCoords = useMemo(() => {
-    if (isFiniteNumber(lat) && isFiniteNumber(lng)) {
-      return { lat, lng };
-    }
-    return null;
+    const normalizedLat = toFiniteNumber(lat);
+    const normalizedLng = toFiniteNumber(lng);
+    if (normalizedLat === null || normalizedLng === null) return null;
+    return { lat: normalizedLat, lng: normalizedLng };
   }, [lat, lng]);
 
   useEffect(() => {
@@ -42,8 +51,24 @@ export function TournamentLocationMap({
 
     let cancelled = false;
 
+    function handleAuthFailure() {
+      if (cancelled) return;
+      setRenderMode("embed");
+      setState({
+        status: "error",
+        message:
+          "Google Maps JS API authentication failed (key restrictions/billing/API enablement). Showing an embedded map instead.",
+      });
+    }
+
+    window.addEventListener(
+      "tournamentsApp:googleMapsAuthFailure",
+      handleAuthFailure,
+    );
+
     let readyTimeout: number | null = null;
     let fallbackTimeout: number | null = null;
+    let tilesTimeout: number | null = null;
 
     async function init() {
       if (!containerRef.current) return;
@@ -85,17 +110,41 @@ export function TournamentLocationMap({
           }
         }
 
+        // If we still don't have coordinates (e.g. geocoder returned ZERO_RESULTS),
+        // fall back to a simple iframe embed which can still show the place.
         if (!coords) {
+          setRenderMode("embed");
           setState({
             status: "error",
             message:
-              "Location coordinates unavailable. Add a more precise address (or save map coordinates).",
+              "Could not resolve that address via the Maps JS API. Showing an embedded map instead.",
           });
           return;
         }
 
         map.setCenter(coords);
         map.setZoom(explicitCoords ? 14 : 13);
+
+        // If tiles never load (blocked domains, ad blockers, restricted key), fall back to iframe.
+        tilesTimeout = window.setTimeout(() => {
+          if (cancelled) return;
+          setRenderMode("embed");
+          setState({
+            status: "error",
+            message:
+              "Map tiles did not load (blocked network or API restrictions). Showing an embedded map instead.",
+          });
+        }, 4000);
+
+        google.maps.event.addListenerOnce(map, "tilesloaded", () => {
+          if (tilesTimeout) {
+            window.clearTimeout(tilesTimeout);
+            tilesTimeout = null;
+          }
+          if (!cancelled) {
+            setState({ status: "ready" });
+          }
+        });
 
         // If the container size changes during initial layout, Maps can render blank until a resize.
         requestAnimationFrame(() => {
@@ -114,10 +163,6 @@ export function TournamentLocationMap({
           map,
           position: coords,
         });
-
-        // Consider the map ready as soon as we have a map + marker.
-        // Some setups (privacy extensions) can interfere with Maps events.
-        setState({ status: "ready" });
 
         // Still attempt a delayed resize/center in case layout finishes after mount.
         readyTimeout = window.setTimeout(() => {
@@ -152,55 +197,89 @@ export function TournamentLocationMap({
 
     return () => {
       cancelled = true;
+      window.removeEventListener(
+        "tournamentsApp:googleMapsAuthFailure",
+        handleAuthFailure,
+      );
       if (readyTimeout) {
         window.clearTimeout(readyTimeout);
       }
       if (fallbackTimeout) {
         window.clearTimeout(fallbackTimeout);
       }
+      if (tilesTimeout) {
+        window.clearTimeout(tilesTimeout);
+      }
     };
   }, [explicitCoords, location, renderMode]);
 
   if (renderMode === "embed") {
-    const hasCoords = isFiniteNumber(lat) && isFiniteNumber(lng);
-    const query = hasCoords ? `${lat},${lng}` : location;
+    const normalizedLat = toFiniteNumber(lat);
+    const normalizedLng = toFiniteNumber(lng);
+    const hasCoords = normalizedLat !== null && normalizedLng !== null;
+    const query = hasCoords ? `${normalizedLat},${normalizedLng}` : location;
     const src = `https://www.google.com/maps?q=${encodeURIComponent(query)}&output=embed`;
 
+    const paddingBottom = `${100 / ratio}%`;
+
     return (
-      <div className={className ?? "h-64 w-full"}>
-        <div className="relative h-full w-full overflow-hidden rounded-lg bg-gray-100">
-          <iframe
-            title={location}
-            src={src}
-            className="h-full w-full border-0"
-            loading="lazy"
-            referrerPolicy="no-referrer-when-downgrade"
-          />
-          <div className="absolute left-2 top-2 rounded bg-white/90 px-2 py-1 text-xs text-gray-700 shadow">
-            Embedded map (JS API blocked)
+      <div className={className ?? "w-full"}>
+        <div
+          className="relative w-full overflow-hidden rounded-lg bg-gray-100"
+          style={{ paddingBottom }}
+        >
+          <div className="absolute inset-0">
+            {query?.trim() ? (
+              <iframe
+                title={location || "Map"}
+                src={src}
+                className="block h-full w-full border-0"
+                width="100%"
+                height="100%"
+                loading="lazy"
+                allow="fullscreen"
+                allowFullScreen
+                referrerPolicy="no-referrer-when-downgrade"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center px-4 text-center text-sm text-gray-600">
+                Location not provided
+              </div>
+            )}
+
+            <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-white/90 px-2 py-1 text-xs text-gray-700 shadow">
+              Embedded map
+            </div>
           </div>
         </div>
       </div>
     );
   }
 
-  return (
-    <div className={className ?? "h-64 w-full"}>
-      <div className="relative h-full w-full overflow-hidden rounded-lg bg-gray-100">
-        <div ref={containerRef} className="h-full w-full" />
+  const paddingBottom = `${100 / ratio}%`;
 
-        {state.status !== "ready" && (
-          <div className="absolute inset-0 flex items-center justify-center bg-gray-100/80 px-4 text-center">
-            {state.status === "error" ? (
-              <div>
-                <p className="text-sm text-gray-700">{state.message}</p>
-                <p className="mt-1 text-xs text-gray-500">{location}</p>
-              </div>
-            ) : (
-              <p className="text-sm text-gray-600">Loading map…</p>
-            )}
-          </div>
-        )}
+  return (
+    <div className={className ?? "w-full"}>
+      <div
+        className="relative w-full overflow-hidden rounded-lg bg-gray-100"
+        style={{ paddingBottom }}
+      >
+        <div className="absolute inset-0">
+          <div ref={containerRef} className="h-full w-full" />
+
+          {state.status !== "ready" && (
+            <div className="absolute inset-0 flex items-center justify-center bg-gray-100/80 px-4 text-center">
+              {state.status === "error" ? (
+                <div>
+                  <p className="text-sm text-gray-700">{state.message}</p>
+                  <p className="mt-1 text-xs text-gray-500">{location}</p>
+                </div>
+              ) : (
+                <p className="text-sm text-gray-600">Loading map…</p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
