@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+// @ts-ignore
 import * as TabsPrimitive from "@radix-ui/react-tabs@1.1.3";
 
 import { cn } from "./utils";

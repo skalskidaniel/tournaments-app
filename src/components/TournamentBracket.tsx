@@ -141,8 +141,6 @@ export function TournamentBracket({
     Math.max(0, bracket.numRounds - 1) * ROUND_GAP_PX;
   const cardLeftOffsetPx = (ROUND_WIDTH_PX - CARD_WIDTH_PX) / 2;
 
-  // Compute deterministic Y-centers for each match in each round so the bracket
-  // aligns regardless of content differences (completed vs pending matches).
   const centersByRound: Record<number, number[]> = {};
   centersByRound[1] = Array.from({ length: round1Count }, (_, i) => {
     return i * stepY + CARD_HEIGHT_PX / 2;
@@ -271,7 +269,7 @@ export function TournamentBracket({
                 className="absolute inset-0 flex"
                 style={{ gap: `${ROUND_GAP_PX}px` }}
               >
-                {rounds.map((round, roundIndex) => {
+                {rounds.map((round) => {
                   const matches = matchesByRound[round] ?? [];
                   const centers = centersByRound[round] ?? [];
                   return (

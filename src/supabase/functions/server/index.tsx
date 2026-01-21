@@ -2,18 +2,14 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { createClient } from "@supabase/supabase-js";
-import * as kv from "./kv_store";
+import * as storage from "./storage";
 
-// This file runs in the Supabase Edge Functions (Deno) runtime.
-// It's kept inside the web workspace for convenience, so we declare Deno to satisfy TS in Vite.
 declare const Deno: any;
 
 const app = new Hono();
 
-// Enable logger
 app.use("*", logger(console.log));
 
-// Enable CORS for all routes and methods
 app.use(
   "/*",
   cors({
@@ -34,31 +30,13 @@ app.use(
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
 const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
-const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
 
-// Client used for validating end-user JWTs (present by default in Supabase Edge Functions).
 const supabaseAuth = createClient(supabaseUrl, supabaseAnonKey);
 
-// Optional admin client (only available if you set SUPABASE_SERVICE_ROLE_KEY as a secret).
-const supabaseAdmin = supabaseServiceRoleKey
-  ? createClient(supabaseUrl, supabaseServiceRoleKey)
-  : null;
-
-function requireAdminClient() {
-  if (!supabaseAdmin) {
-    throw new Error(
-      "Server misconfigured: SUPABASE_SERVICE_ROLE_KEY is not set (required for admin auth operations)",
-    );
-  }
-  return supabaseAdmin;
-}
-
-// Helper to generate random ID
 function generateId() {
   return crypto.randomUUID();
 }
 
-// Helper to verify user authentication
 async function verifyAuth(authHeader: string | null | undefined) {
   if (!authHeader) {
     console.log("verifyAuth: No auth header provided");
@@ -113,7 +91,6 @@ function getEmailRedirectTo(c: any): string | undefined {
   if (!candidate) return undefined;
 
   try {
-    // Prefer a stable origin (avoid redirecting into arbitrary paths).
     const url = new URL(candidate);
     if (url.protocol !== "https:" && url.protocol !== "http:") return undefined;
     return url.origin;
@@ -122,14 +99,12 @@ function getEmailRedirectTo(c: any): string | undefined {
   }
 }
 
-// Health check endpoint
 app.get("/make-server-9e43db24/health", (c) => {
   return c.json({ status: "ok" });
 });
 
 // ===== USER REGISTRATION & AUTH =====
 
-// Register new user
 app.post("/make-server-9e43db24/auth/register", async (c) => {
   try {
     const { firstName, lastName, email, password } = await c.req.json();
@@ -140,8 +115,6 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
 
     const emailLower = email.toLowerCase();
 
-    // Create user in Supabase Auth.
-    // This will send a confirmation email if Email Confirmations are enabled in Supabase Auth settings.
     const emailRedirectTo = getEmailRedirectTo(c);
     const { data, error } = await supabaseAuth.auth.signUp({
       email: emailLower,
@@ -166,7 +139,6 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
       return c.json({ error: "Registration failed" }, 500);
     }
 
-    // Store user data in KV store
     const userData = {
       id: userId,
       firstName,
@@ -176,7 +148,7 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
       createdAt: new Date().toISOString(),
     };
 
-    await kv.mset(
+    await storage.mset(
       [`users:${userId}`, `userByEmail:${emailLower}`],
       [userData, userId],
     );
@@ -194,7 +166,6 @@ app.post("/make-server-9e43db24/auth/register", async (c) => {
   }
 });
 
-// Request password reset
 app.post("/make-server-9e43db24/auth/forgot-password", async (c) => {
   try {
     const { email } = await c.req.json();
@@ -213,8 +184,6 @@ app.post("/make-server-9e43db24/auth/forgot-password", async (c) => {
 
     if (error) {
       console.log("Error requesting password reset:", error);
-      // Intentionally don't reveal whether the user exists.
-      // Still surface true validation errors.
       if (
         error.message.toLowerCase().includes("invalid") ||
         error.message.toLowerCase().includes("email")
@@ -235,7 +204,6 @@ app.post("/make-server-9e43db24/auth/forgot-password", async (c) => {
   }
 });
 
-// Reset password
 app.post("/make-server-9e43db24/auth/reset-password", async (c) => {
   return c.json(
     {
@@ -246,7 +214,6 @@ app.post("/make-server-9e43db24/auth/reset-password", async (c) => {
   );
 });
 
-// Get current user info
 app.get("/make-server-9e43db24/auth/me", async (c) => {
   try {
     const authHeader = c.req.header("Authorization");
@@ -269,10 +236,8 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
 
     const confirmed = Boolean(user.email_confirmed_at);
 
-    const userData = await kv.get(`users:${userId}`);
+    const userData = await storage.get(`users:${userId}`);
 
-    // If the profile isn't in KV (e.g. the account was created outside our /auth/register
-    // endpoint), create a minimal profile from Supabase Auth so the app can function.
     if (!userData) {
       const email = user.email?.toLowerCase() ?? "";
       const metadata: any = user.user_metadata ?? {};
@@ -292,18 +257,17 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
       };
 
       if (email) {
-        await kv.mset(
+        await storage.mset(
           [`users:${userId}`, `userByEmail:${email}`],
           [newUserData, userId],
         );
       } else {
-        await kv.set(`users:${userId}`, newUserData);
+        await storage.set(`users:${userId}`, newUserData);
       }
 
       return c.json(newUserData);
     }
 
-    // Keep KV profile in sync with Supabase email confirmation state.
     if (
       userData &&
       typeof userData === "object" &&
@@ -311,7 +275,7 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
       Boolean((userData as any).confirmed) !== confirmed
     ) {
       (userData as any).confirmed = confirmed;
-      await kv.set(`users:${userId}`, userData);
+      await storage.set(`users:${userId}`, userData);
     }
 
     return c.json(userData);
@@ -321,38 +285,23 @@ app.get("/make-server-9e43db24/auth/me", async (c) => {
   }
 });
 
-// Helper endpoint to manually confirm user email (for fixing broken accounts)
-app.post("/make-server-9e43db24/auth/fix-account", async (c) => {
-  return c.json(
-    {
-      error:
-        "This endpoint is disabled. Use Supabase email confirmation links instead.",
-    },
-    410,
-  );
-});
-
 // ===== TOURNAMENTS =====
 
-// Get all tournaments (paginated and searchable)
 app.get("/make-server-9e43db24/tournaments", async (c) => {
   try {
     const page = parseInt(c.req.query("page") || "1");
     const search = c.req.query("search") || "";
     const pageSize = 10;
 
-    // Get all tournament IDs
-    const tournamentIds = (await kv.get("tournamentList")) || [];
+    const tournamentIds = (await storage.get("tournamentList")) || [];
 
-    // Get all tournaments
     const tournamentKeys = tournamentIds.map(
       (id: string) => `tournaments:${id}`,
     );
     const tournaments = tournamentKeys.length
-      ? await kv.mget(tournamentKeys)
+      ? await storage.mget(tournamentKeys)
       : [];
 
-    // Filter out null values and apply search
     let filteredTournaments = tournaments.filter((t) => t !== null);
 
     if (search) {
@@ -365,20 +314,17 @@ app.get("/make-server-9e43db24/tournaments", async (c) => {
       );
     }
 
-    // Sort by date (upcoming first)
     filteredTournaments.sort(
       (a: any, b: any) =>
         new Date(a.startDateTime).getTime() -
         new Date(b.startDateTime).getTime(),
     );
 
-    // Filter only upcoming tournaments
     const now = new Date().toISOString();
     const upcomingTournaments = filteredTournaments.filter(
       (t: any) => t.startDateTime >= now,
     );
 
-    // Paginate
     const startIndex = (page - 1) * pageSize;
     const endIndex = startIndex + pageSize;
     const paginatedTournaments = upcomingTournaments.slice(
@@ -386,11 +332,10 @@ app.get("/make-server-9e43db24/tournaments", async (c) => {
       endIndex,
     );
 
-    // Get participant counts for each tournament
     const tournamentsWithCounts = await Promise.all(
       paginatedTournaments.map(async (tournament: any) => {
         const registrations =
-          (await kv.get(`tournamentRegistrations:${tournament.id}`)) || [];
+          (await storage.get(`tournamentRegistrations:${tournament.id}`)) || [];
         return {
           ...tournament,
           currentParticipants: registrations.length,
@@ -410,19 +355,18 @@ app.get("/make-server-9e43db24/tournaments", async (c) => {
   }
 });
 
-// Get single tournament by ID
 app.get("/make-server-9e43db24/tournaments/:id", async (c) => {
   try {
     const tournamentId = c.req.param("id");
-    const tournament = await kv.get(`tournaments:${tournamentId}`);
+    const tournament = await storage.get(`tournaments:${tournamentId}`);
 
     if (!tournament) {
       return c.json({ error: "Tournament not found" }, 404);
     }
 
     const registrations =
-      (await kv.get(`tournamentRegistrations:${tournamentId}`)) || [];
-    const bracket = await kv.get(`tournamentBracket:${tournamentId}`);
+      (await storage.get(`tournamentRegistrations:${tournamentId}`)) || [];
+    const bracket = await storage.get(`tournamentBracket:${tournamentId}`);
 
     return c.json({
       ...tournament,
@@ -436,7 +380,6 @@ app.get("/make-server-9e43db24/tournaments/:id", async (c) => {
   }
 });
 
-// Create new tournament
 app.post("/make-server-9e43db24/tournaments", async (c) => {
   try {
     const userId = await verifyAuth(c.req.header("Authorization"));
@@ -468,12 +411,10 @@ app.post("/make-server-9e43db24/tournaments", async (c) => {
       return c.json({ error: "Missing required fields" }, 400);
     }
 
-    // Validate date is not in the past
     if (new Date(startDateTime) < new Date()) {
       return c.json({ error: "Cannot create tournament in the past" }, 400);
     }
 
-    // Validate registration deadline is not after tournament start
     const startMs = Date.parse(startDateTime);
     const deadlineMs = Date.parse(registrationDeadline);
     if (!Number.isFinite(startMs) || !Number.isFinite(deadlineMs)) {
@@ -493,7 +434,7 @@ app.post("/make-server-9e43db24/tournaments", async (c) => {
     }
 
     const tournamentId = generateId();
-    const userData = await kv.get(`users:${userId}`);
+    const userData = await storage.get(`users:${userId}`);
 
     const tournament = {
       id: tournamentId,
@@ -512,12 +453,11 @@ app.post("/make-server-9e43db24/tournaments", async (c) => {
       bracketGenerated: false,
     };
 
-    await kv.set(`tournaments:${tournamentId}`, tournament);
+    await storage.set(`tournaments:${tournamentId}`, tournament);
 
-    // Update tournament list
-    const tournamentList = (await kv.get("tournamentList")) || [];
+    const tournamentList = (await storage.get("tournamentList")) || [];
     tournamentList.push(tournamentId);
-    await kv.set("tournamentList", tournamentList);
+    await storage.set("tournamentList", tournamentList);
 
     console.log(`Tournament created: ${name} by user ${userId}`);
 
@@ -528,7 +468,6 @@ app.post("/make-server-9e43db24/tournaments", async (c) => {
   }
 });
 
-// Update tournament
 app.put("/make-server-9e43db24/tournaments/:id", async (c) => {
   try {
     const userId = await verifyAuth(c.req.header("Authorization"));
@@ -537,7 +476,7 @@ app.put("/make-server-9e43db24/tournaments/:id", async (c) => {
     }
 
     const tournamentId = c.req.param("id");
-    const tournament = await kv.get(`tournaments:${tournamentId}`);
+    const tournament = await storage.get(`tournaments:${tournamentId}`);
 
     if (!tournament) {
       return c.json({ error: "Tournament not found" }, 404);
@@ -552,12 +491,10 @@ app.put("/make-server-9e43db24/tournaments/:id", async (c) => {
 
     const updates = await c.req.json();
 
-    // Validate date if being updated
     if (updates.startDateTime && new Date(updates.startDateTime) < new Date()) {
       return c.json({ error: "Cannot set tournament date in the past" }, 400);
     }
 
-    // Validate registration deadline is not after tournament start (when either is updated)
     if (updates.startDateTime || updates.registrationDeadline) {
       const nextStartDateTime =
         updates.startDateTime ?? tournament.startDateTime;
@@ -586,12 +523,12 @@ app.put("/make-server-9e43db24/tournaments/:id", async (c) => {
     const updatedTournament = {
       ...tournament,
       ...updates,
-      id: tournamentId, // Ensure ID doesn't change
-      organizerId: tournament.organizerId, // Ensure organizer doesn't change
+      id: tournamentId,
+      organizerId: tournament.organizerId,
       updatedAt: new Date().toISOString(),
     };
 
-    await kv.set(`tournaments:${tournamentId}`, updatedTournament);
+    await storage.set(`tournaments:${tournamentId}`, updatedTournament);
 
     console.log(`Tournament updated: ${tournamentId} by user ${userId}`);
 
@@ -602,7 +539,6 @@ app.put("/make-server-9e43db24/tournaments/:id", async (c) => {
   }
 });
 
-// Register for tournament
 app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
   try {
     const userId = await verifyAuth(c.req.header("Authorization"));
@@ -617,25 +553,22 @@ app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
       return c.json({ error: "License number and ranking are required" }, 400);
     }
 
-    const tournament = await kv.get(`tournaments:${tournamentId}`);
+    const tournament = await storage.get(`tournaments:${tournamentId}`);
     if (!tournament) {
       return c.json({ error: "Tournament not found" }, 404);
     }
 
-    // Check if registration deadline has passed
     if (new Date(tournament.registrationDeadline) < new Date()) {
       return c.json({ error: "Registration deadline has passed" }, 400);
     }
 
     const registrations =
-      (await kv.get(`tournamentRegistrations:${tournamentId}`)) || [];
+      (await storage.get(`tournamentRegistrations:${tournamentId}`)) || [];
 
-    // Check if already registered
     if (registrations.some((r: any) => r.userId === userId)) {
       return c.json({ error: "Already registered for this tournament" }, 400);
     }
 
-    // Check if license number is unique for this tournament
     if (registrations.some((r: any) => r.licenseNumber === licenseNumber)) {
       return c.json(
         { error: "License number already registered for this tournament" },
@@ -643,7 +576,6 @@ app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
       );
     }
 
-    // Check if ranking is unique for this tournament
     if (registrations.some((r: any) => r.ranking === parseInt(ranking))) {
       return c.json(
         { error: "Ranking already taken for this tournament" },
@@ -651,12 +583,11 @@ app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
       );
     }
 
-    // Check max participants
     if (registrations.length >= tournament.maxParticipants) {
       return c.json({ error: "Tournament is full" }, 400);
     }
 
-    const userData = await kv.get(`users:${userId}`);
+    const userData = await storage.get(`users:${userId}`);
     const registration = {
       userId,
       userName: `${userData.firstName} ${userData.lastName}`,
@@ -666,13 +597,12 @@ app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
     };
 
     registrations.push(registration);
-    await kv.set(`tournamentRegistrations:${tournamentId}`, registrations);
+    await storage.set(`tournamentRegistrations:${tournamentId}`, registrations);
 
-    // Update user's tournament list
-    const userTournaments = (await kv.get(`userTournaments:${userId}`)) || [];
+    const userTournaments = (await storage.get(`userTournaments:${userId}`)) || [];
     if (!userTournaments.includes(tournamentId)) {
       userTournaments.push(tournamentId);
-      await kv.set(`userTournaments:${userId}`, userTournaments);
+      await storage.set(`userTournaments:${userId}`, userTournaments);
     }
 
     console.log(`User ${userId} registered for tournament ${tournamentId}`);
@@ -687,19 +617,17 @@ app.post("/make-server-9e43db24/tournaments/:id/register", async (c) => {
   }
 });
 
-// Generate tournament bracket (called after deadline)
 app.post(
   "/make-server-9e43db24/tournaments/:id/generate-bracket",
   async (c) => {
     try {
       const tournamentId = c.req.param("id");
-      const tournament = await kv.get(`tournaments:${tournamentId}`);
+      const tournament = await storage.get(`tournaments:${tournamentId}`);
 
       if (!tournament) {
         return c.json({ error: "Tournament not found" }, 404);
       }
 
-      // Check if deadline has passed
       if (new Date(tournament.registrationDeadline) > new Date()) {
         return c.json(
           { error: "Registration deadline has not passed yet" },
@@ -707,13 +635,12 @@ app.post(
         );
       }
 
-      // Check if bracket already generated
       if (tournament.bracketGenerated) {
         return c.json({ error: "Bracket already generated" }, 400);
       }
 
       const registrations =
-        (await kv.get(`tournamentRegistrations:${tournamentId}`)) || [];
+        (await storage.get(`tournamentRegistrations:${tournamentId}`)) || [];
 
       if (registrations.length < 2) {
         return c.json(
@@ -722,18 +649,16 @@ app.post(
         );
       }
 
-      // Sort by ranking (lower number = better ranking = higher seed)
       const sortedParticipants = [...registrations].sort(
         (a: any, b: any) => a.ranking - b.ranking,
       );
 
-      // Generate single elimination bracket
       const bracket = generateSingleEliminationBracket(sortedParticipants);
 
-      await kv.set(`tournamentBracket:${tournamentId}`, bracket);
+      await storage.set(`tournamentBracket:${tournamentId}`, bracket);
 
       tournament.bracketGenerated = true;
-      await kv.set(`tournaments:${tournamentId}`, tournament);
+      await storage.set(`tournaments:${tournamentId}`, tournament);
 
       console.log(`Bracket generated for tournament ${tournamentId}`);
 
@@ -745,28 +670,22 @@ app.post(
   },
 );
 
-// Helper function to generate single elimination bracket
 function generateSingleEliminationBracket(participants: any[]) {
   const numParticipants = participants.length;
 
-  // Find the next power of 2
   let bracketSize = 1;
   while (bracketSize < numParticipants) {
     bracketSize *= 2;
   }
 
-  // Calculate number of rounds
   const numRounds = Math.log2(bracketSize);
 
-  // Create matches for first round
   const firstRoundMatches = [];
-  const numByes = bracketSize - numParticipants;
 
   let participantIndex = 0;
   for (let i = 0; i < bracketSize / 2; i++) {
     const matchId = `round1-match${i + 1}`;
 
-    // Seeding: 1 vs last, 2 vs second-to-last, etc.
     let player1 = null;
     let player2 = null;
 
@@ -780,7 +699,6 @@ function generateSingleEliminationBracket(participants: any[]) {
       participantIndex++;
     }
 
-    // Handle byes
     let winner = null;
     if (!player2 && player1) {
       winner = player1;
@@ -799,7 +717,6 @@ function generateSingleEliminationBracket(participants: any[]) {
     });
   }
 
-  // Create empty matches for subsequent rounds
   const allMatches = [...firstRoundMatches];
   let previousRoundMatches = firstRoundMatches;
 
@@ -838,7 +755,6 @@ function generateSingleEliminationBracket(participants: any[]) {
   };
 }
 
-// Submit match result
 app.post(
   "/make-server-9e43db24/tournaments/:tournamentId/matches/:matchId/result",
   async (c) => {
@@ -856,7 +772,7 @@ app.post(
         return c.json({ error: "Winner must be specified" }, 400);
       }
 
-      const bracket = await kv.get(`tournamentBracket:${tournamentId}`);
+      const bracket = await storage.get(`tournamentBracket:${tournamentId}`);
       if (!bracket) {
         return c.json({ error: "Bracket not found" }, 404);
       }
@@ -870,7 +786,6 @@ app.post(
         return c.json({ error: "Match result already confirmed" }, 400);
       }
 
-      // Check if user is a participant in this match
       if (
         match.player1?.userId !== userId &&
         match.player2?.userId !== userId
@@ -881,7 +796,6 @@ app.post(
         );
       }
 
-      // Check if winner is one of the players
       if (
         winnerId !== match.player1?.userId &&
         winnerId !== match.player2?.userId
@@ -892,36 +806,31 @@ app.post(
         );
       }
 
-      // Record the vote
       if (match.player1?.userId === userId) {
         match.player1Vote = winnerId;
       } else {
         match.player2Vote = winnerId;
       }
 
-      // Check if both players have voted
       if (match.player1Vote && match.player2Vote) {
         if (match.player1Vote === match.player2Vote) {
-          // Agreement - confirm result
           match.winner =
             winnerId === match.player1.userId ? match.player1 : match.player2;
           match.confirmed = true;
 
-          // Update next round match
           updateNextRoundMatch(bracket, match);
 
           console.log(
             `Match ${matchId} result confirmed: winner is ${winnerId}`,
           );
         } else {
-          // Disagreement - reset votes
           match.player1Vote = null;
           match.player2Vote = null;
           console.log(`Match ${matchId} votes conflicted and were reset`);
         }
       }
 
-      await kv.set(`tournamentBracket:${tournamentId}`, bracket);
+      await storage.set(`tournamentBracket:${tournamentId}`, bracket);
 
       return c.json({
         success: true,
@@ -939,9 +848,7 @@ app.post(
   },
 );
 
-// Helper to update next round match when current match is confirmed
 function updateNextRoundMatch(bracket: any, confirmedMatch: any) {
-  // Find the next round match that this match feeds into
   const nextRoundMatch = bracket.matches.find(
     (m: any) => m.feedsFrom && m.feedsFrom.includes(confirmedMatch.id),
   );
@@ -955,7 +862,6 @@ function updateNextRoundMatch(bracket: any, confirmedMatch: any) {
       nextRoundMatch.player2 = confirmedMatch.winner;
     }
 
-    // If opponent exists, check for byes
     if (nextRoundMatch.player1 && !nextRoundMatch.player2) {
       nextRoundMatch.winner = nextRoundMatch.player1;
       nextRoundMatch.confirmed = true;
@@ -968,7 +874,6 @@ function updateNextRoundMatch(bracket: any, confirmedMatch: any) {
   }
 }
 
-// Get user's tournaments and upcoming matches
 app.get("/make-server-9e43db24/user/dashboard", async (c) => {
   try {
     const userId = await verifyAuth(c.req.header("Authorization"));
@@ -976,17 +881,15 @@ app.get("/make-server-9e43db24/user/dashboard", async (c) => {
       return c.json({ error: "Unauthorized" }, 401);
     }
 
-    const userTournamentIds = (await kv.get(`userTournaments:${userId}`)) || [];
+    const userTournamentIds = (await storage.get(`userTournaments:${userId}`)) || [];
 
-    // Get tournament details
     const tournaments = await Promise.all(
       userTournamentIds.map(async (id: string) => {
-        const tournament = await kv.get(`tournaments:${id}`);
-        const bracket = await kv.get(`tournamentBracket:${id}`);
+        const tournament = await storage.get(`tournaments:${id}`);
+        const bracket = await storage.get(`tournamentBracket:${id}`);
         const registrations =
-          (await kv.get(`tournamentRegistrations:${id}`)) || [];
+          (await storage.get(`tournamentRegistrations:${id}`)) || [];
 
-        // Find user's upcoming matches
         const upcomingMatches =
           bracket?.matches.filter(
             (m: any) =>
@@ -1003,10 +906,8 @@ app.get("/make-server-9e43db24/user/dashboard", async (c) => {
       }),
     );
 
-    // Filter out null values
     const validTournaments = tournaments.filter((t) => t !== null);
 
-    // Separate into upcoming and past
     const now = new Date().toISOString();
     const upcomingTournaments = validTournaments.filter(
       (t) => t.startDateTime >= now,

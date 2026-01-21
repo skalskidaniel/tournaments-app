@@ -21,8 +21,6 @@ function ensureAuthFailureHookInstalled() {
   if (anyGlobal.__tournamentsApp_gmAuthHookInstalled) return;
   anyGlobal.__tournamentsApp_gmAuthHookInstalled = true;
 
-  // Called by the Google Maps JS API on authentication failures.
-  // We translate it into a DOM event so React components can fall back.
   anyGlobal.gm_authFailure = () => {
     try {
       window.dispatchEvent(
@@ -35,7 +33,8 @@ function ensureAuthFailureHookInstalled() {
 }
 
 export async function loadGoogleMaps() {
-  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+  // @ts-ignore
+    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 
   if (!apiKey) {
     throw new Error(
@@ -62,7 +61,6 @@ export async function loadGoogleMaps() {
         );
       }
 
-      // Ensure libraries are available before returning.
       await importLibrary("maps");
       await importLibrary("places");
       await importLibrary("geocoding");

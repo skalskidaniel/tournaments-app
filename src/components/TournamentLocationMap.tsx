@@ -80,7 +80,6 @@ export function TournamentLocationMap({
 
         if (cancelled) return;
 
-        // Create map once.
         if (!mapRef.current) {
           mapRef.current = new google.maps.Map(containerRef.current, {
             center: { lat: 52.2297, lng: 21.0122 }, // Warsaw fallback
@@ -96,7 +95,6 @@ export function TournamentLocationMap({
 
         let coords: { lat: number; lng: number } | null = explicitCoords;
 
-        // If no coordinates are stored, try geocoding the address.
         if (!coords && location?.trim()) {
           const geocoder = new google.maps.Geocoder();
           const result = await geocoder.geocode({ address: location });
@@ -110,8 +108,6 @@ export function TournamentLocationMap({
           }
         }
 
-        // If we still don't have coordinates (e.g. geocoder returned ZERO_RESULTS),
-        // fall back to a simple iframe embed which can still show the place.
         if (!coords) {
           setRenderMode("embed");
           setState({
@@ -125,7 +121,6 @@ export function TournamentLocationMap({
         map.setCenter(coords);
         map.setZoom(explicitCoords ? 14 : 13);
 
-        // If tiles never load (blocked domains, ad blockers, restricted key), fall back to iframe.
         tilesTimeout = window.setTimeout(() => {
           if (cancelled) return;
           setRenderMode("embed");
@@ -146,7 +141,6 @@ export function TournamentLocationMap({
           }
         });
 
-        // If the container size changes during initial layout, Maps can render blank until a resize.
         requestAnimationFrame(() => {
           if (cancelled) return;
           google.maps.event.trigger(map, "resize");
@@ -158,21 +152,17 @@ export function TournamentLocationMap({
           markerRef.current = null;
         }
 
-        // Classic marker is the most compatible option and does not require a Map ID.
         markerRef.current = new google.maps.Marker({
           map,
           position: coords,
         });
 
-        // Still attempt a delayed resize/center in case layout finishes after mount.
         readyTimeout = window.setTimeout(() => {
           if (cancelled) return;
           google.maps.event.trigger(map, "resize");
           map.setCenter(coords!);
         }, 250);
 
-        // If an extension blocks Maps assets, the JS API can load but the map never renders.
-        // Detect that case and fall back to an iframe embed.
         fallbackTimeout = window.setTimeout(() => {
           if (cancelled) return;
           const root = containerRef.current;
@@ -183,7 +173,6 @@ export function TournamentLocationMap({
         }, 1500);
       } catch (error) {
         if (cancelled) return;
-        // If the JS API fails (key restrictions, blocked script, etc.) fall back.
         setRenderMode("embed");
         setState({
           status: "error",

@@ -48,19 +48,6 @@ export default function App() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    // Best-effort warm-up for the Edge Function runtime (reduces cold-start latency
-    // for the first auth/tournament request). Fire-and-forget.
-    void fetch(
-      `https://${projectId}.supabase.co/functions/v1/make-server-9e43db24/health`,
-      {
-        headers: {
-          Authorization: `Bearer ${publicAnonKey}`,
-        },
-      },
-    ).catch(() => {
-      // ignore
-    });
-
     checkSession();
   }, []);
 
@@ -77,7 +64,6 @@ export default function App() {
       metadata?.lastName || metadata?.last_name || metadata?.family_name || "";
     const email = String(metadata?.email || emailFallback || "");
 
-    // Only set if we have at least something useful.
     if (!email && !firstName && !lastName) return;
 
     setUser((prev) => ({
@@ -90,7 +76,6 @@ export default function App() {
 
   async function checkSession() {
     try {
-      // Handle email confirmation & password recovery links.
       try {
         const url = new URL(window.location.href);
         const hashParams = new URLSearchParams(
@@ -102,12 +87,10 @@ export default function App() {
         const access_token = hashParams.get("access_token");
         const refresh_token = hashParams.get("refresh_token");
 
-        // PKCE-style links (Supabase sends back ?code=...)
         if (code) {
           const { data, error } =
             await supabase.auth.exchangeCodeForSession(code);
 
-          // Clean up the URL even if exchange fails.
           url.searchParams.delete("code");
           url.searchParams.delete("type");
           url.searchParams.delete("redirect_to");
@@ -132,7 +115,6 @@ export default function App() {
           }
         }
 
-        // Implicit-style links (hash tokens)
         if (access_token && refresh_token) {
           const { data, error } = await supabase.auth.setSession({
             access_token,
@@ -212,7 +194,6 @@ export default function App() {
             ? (data as any).error
             : null) || `Failed to fetch user (${response.status})`;
 
-        // If the token is invalid/expired, clear local state so the UI recovers.
         if (response.status === 401) {
           try {
             await supabase.auth.signOut();
