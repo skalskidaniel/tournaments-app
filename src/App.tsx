@@ -1,16 +1,39 @@
-import { useState, useEffect } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { projectId, publicAnonKey } from "./utils/supabase/info";
 import { supabase } from "./utils/supabase/client";
 import { TournamentList } from "./components/TournamentList";
-import { TournamentDetails } from "./components/TournamentDetails";
-import { AuthPage } from "./components/AuthPage";
-import { ResetPasswordPage } from "./components/ResetPasswordPage";
-import { CreateTournament } from "./components/CreateTournament";
-import { UserDashboard } from "./components/UserDashboard";
 import { Button } from "./components/ui/button";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
 import { Trophy, LogOut, LayoutDashboard, Plus } from "lucide-react";
+
+const TournamentDetails = lazy(() =>
+  import("./components/TournamentDetails").then((m) => ({
+    default: m.TournamentDetails,
+  })),
+);
+
+const AuthPage = lazy(() =>
+  import("./components/AuthPage").then((m) => ({ default: m.AuthPage })),
+);
+
+const ResetPasswordPage = lazy(() =>
+  import("./components/ResetPasswordPage").then((m) => ({
+    default: m.ResetPasswordPage,
+  })),
+);
+
+const CreateTournament = lazy(() =>
+  import("./components/CreateTournament").then((m) => ({
+    default: m.CreateTournament,
+  })),
+);
+
+const UserDashboard = lazy(() =>
+  import("./components/UserDashboard").then((m) => ({
+    default: m.UserDashboard,
+  })),
+);
 
 export type User = {
   id: string;
@@ -327,51 +350,61 @@ export default function App() {
         )}
 
         {view === "details" && selectedTournamentId && (
-          <TournamentDetails
-            tournamentId={selectedTournamentId}
-            onBack={handleBackToList}
-            user={user}
-            accessToken={accessToken}
-          />
+          <Suspense fallback={<div className="text-gray-600">Loading…</div>}>
+            <TournamentDetails
+              tournamentId={selectedTournamentId}
+              onBack={handleBackToList}
+              user={user}
+              accessToken={accessToken}
+            />
+          </Suspense>
         )}
 
         {view === "auth" && (
-          <AuthPage
-            onSuccess={async (token) => {
-              setAccessToken(token);
-              setView("list");
-              void fetchUserData(token);
-            }}
-          />
+          <Suspense fallback={<div className="text-gray-600">Loading…</div>}>
+            <AuthPage
+              onSuccess={async (token) => {
+                setAccessToken(token);
+                setView("list");
+                void fetchUserData(token);
+              }}
+            />
+          </Suspense>
         )}
 
         {view === "reset" && (
-          <ResetPasswordPage
-            onSuccess={async (token) => {
-              setAccessToken(token);
-              setView("list");
-              void fetchUserData(token);
-            }}
-            onCancel={() => setView("auth")}
-          />
+          <Suspense fallback={<div className="text-gray-600">Loading…</div>}>
+            <ResetPasswordPage
+              onSuccess={async (token) => {
+                setAccessToken(token);
+                setView("list");
+                void fetchUserData(token);
+              }}
+              onCancel={() => setView("auth")}
+            />
+          </Suspense>
         )}
 
         {view === "create" && user && (
-          <CreateTournament
-            accessToken={accessToken}
-            onSuccess={() => {
-              setView("list");
-              toast.success("Tournament created successfully!");
-            }}
-            onCancel={() => setView("list")}
-          />
+          <Suspense fallback={<div className="text-gray-600">Loading…</div>}>
+            <CreateTournament
+              accessToken={accessToken}
+              onSuccess={() => {
+                setView("list");
+                toast.success("Tournament created successfully!");
+              }}
+              onCancel={() => setView("list")}
+            />
+          </Suspense>
         )}
 
         {view === "dashboard" && user && (
-          <UserDashboard
-            accessToken={accessToken}
-            onViewTournament={handleViewTournament}
-          />
+          <Suspense fallback={<div className="text-gray-600">Loading…</div>}>
+            <UserDashboard
+              accessToken={accessToken}
+              onViewTournament={handleViewTournament}
+            />
+          </Suspense>
         )}
       </main>
     </div>

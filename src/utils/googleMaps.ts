@@ -1,5 +1,3 @@
-import { importLibrary, setOptions } from "@googlemaps/js-api-loader";
-
 const GLOBAL_KEY = "__tournamentsApp_googleMaps";
 
 type GoogleMapsGlobalState = {
@@ -34,7 +32,7 @@ function ensureAuthFailureHookInstalled() {
 
 export async function loadGoogleMaps() {
   // @ts-ignore
-    const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
+  const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined;
 
   if (!apiKey) {
     throw new Error(
@@ -47,6 +45,9 @@ export async function loadGoogleMaps() {
   if (!state.promise) {
     state.promise = (async () => {
       ensureAuthFailureHookInstalled();
+
+      const { importLibrary, setOptions } =
+        await import("@googlemaps/js-api-loader");
 
       if (!state.optionsSet) {
         setOptions({
